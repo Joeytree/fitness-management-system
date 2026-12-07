@@ -1,6 +1,6 @@
 {
   "pages": [
-    { "path": "pages/home/index", "style": { "navigationBarTitleText": "首页" } },
+    { "path": "pages/home/index", "style": { "navigationStyle": "custom", "backgroundColor": "#F4F6F4", "navigationBarTitleText": "首页" } },
     { "path": "pages/course/index", "style": { "navigationBarTitleText": "课程" } },
     { "path": "pages/community/index", "style": { "navigationBarTitleText": "社区" } },
     { "path": "pages/mine/index", "style": { "navigationBarTitleText": "我的" } },
@@ -43,7 +43,13 @@
     { "path": "pages/mine/favorites", "style": { "navigationBarTitleText": "我的收藏" } },
     { "path": "pages/mine/notifications", "style": { "navigationBarTitleText": "消息通知" } },
     { "path": "pages/ai/chat", "style": { "navigationBarTitleText": "AI 私教" } },
-    { "path": "pages/training/history", "style": { "navigationBarTitleText": "训练历史" } }
+    { "path": "pages/ai/sessions", "style": { "navigationBarTitleText": "会话历史" } },
+    { "path": "pages/ai/citation", "style": { "navigationBarTitleText": "引用原文" } },
+    { "path": "pages/training/history", "style": { "navigationBarTitleText": "训练历史" } },
+    { "path": "pages/coach/market", "style": { "navigationBarTitleText": "教练市场" } },
+    { "path": "pages/coach/detail", "style": { "navigationBarTitleText": "教练详情" } },
+    { "path": "pages/coach/binding", "style": { "navigationBarTitleText": "我的教练" } },
+    { "path": "pages/coach/chat", "style": { "navigationBarTitleText": "教练沟通" } }
   ],
   "tabBar": {
     "custom": true,

@@ -1,5 +1,12 @@
 <template>
   <view class="chat-page">
+    <view class="session-bar">
+      <text class="session-title">AI 私教对话</text>
+      <view class="session-actions">
+        <text class="session-act" @click="newSession">＋ 新对话</text>
+        <text class="session-act" @click="goSessions">历史</text>
+      </view>
+    </view>
     <scroll-view scroll-y class="msg-list" :scroll-into-view="scrollTo" scroll-with-animation>
       <view v-if="!messages.length && !waiting" class="empty-tip">
         <text class="empty-emoji">🤖</text>
@@ -38,6 +45,19 @@
             </view>
             <view class="cc-btn" @click="goPlan(m.data.planId)">查看计划</view>
           </view>
+          <view v-if="m.role === 'assistant' && m.citations && m.citations.length" class="cite-block">
+            <text class="cite-label">参考资料</text>
+            <view v-for="c in m.citations" :key="c.chunkId" class="cite-item" @click="openCite(c.chunkId)">
+              <text class="cite-idx">[{{ c.index }}]</text>
+              <text class="cite-title">{{ c.title }}</text>
+              <text class="cite-arrow">›</text>
+            </view>
+          </view>
+          <view v-if="m.role === 'assistant' && m.logId" class="fb-row">
+            <text class="fb-btn" :class="{ on: m.fb === 1 }" @click="sendFb(m, 1)">👍 有用</text>
+            <text class="fb-btn" :class="{ on: m.fb === 2 }" @click="sendFb(m, 2)">👎 无用</text>
+            <text class="fb-btn" @click="askHandoff(m)">转教练</text>
+          </view>
         </view>
         <view v-if="m.role === 'user'" class="avatar user">{{ avatarText }}</view>
       </view>
@@ -70,6 +90,7 @@
 <script>
 import config from '../../utils/config'
 import { getUserInfo } from '../../utils/index'
+import { get, post } from '../../utils/request'
 
 export default {
   data() {
@@ -87,9 +108,17 @@ export default {
       ]
     }
   },
-  onLoad() {
+  onLoad(options) {
     const user = getUserInfo()
     this.avatarText = (user.nickname || '我').slice(0, 1)
+    // 首页 AI 卡片可带 topic 进入，预填输入框（不自动发送，避免误触发）
+    if (options && options.topic) {
+      try {
+        this.inputText = decodeURIComponent(options.topic)
+      } catch (e) {
+        this.inputText = options.topic
+      }
+    }
     this.connect()
     // WebSocket 心跳：每 30 秒发 ping 保活
     this.heartbeatTimer = setInterval(() => {
@@ -98,6 +127,8 @@ export default {
       }
     }, 30000)
   },
+  onShow() { this.syncSession() },
+  onShow() { this.syncSession() },
   onUnload() {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer)
     uni.closeSocket({})
@@ -153,25 +184,70 @@ export default {
     finish(data) {
       this.waiting = false
       const d = data.data
+      const logId = d && d.logId ? d.logId : null
       if (data.type === 'course' && d && d.course) {
-        this.replaceLastAssistant(data.content || '', 'course', d)
+        this.replaceLastAssistant(data.content || '', 'course', d, logId)
       } else if (data.type === 'plan' && d) {
-        this.replaceLastAssistant(data.content || '', 'plan', d)
+        this.replaceLastAssistant(data.content || '', 'plan', d, logId)
       } else {
-        this.replaceLastAssistant(data.content || '', data.type || 'text', null)
+        this.replaceLastAssistant(data.content || '', data.type || 'text', null, logId)
       }
+      this.attachCitations(d)
       this.scrollBottom()
     },
-    replaceLastAssistant(content, type, data) {
+    // 把引用清单挂到最近一条助手消息上（F-03）
+    attachCitations(d) {
+      if (!d || !Array.isArray(d.citations) || !d.citations.length) return
+      for (let i = this.messages.length - 1; i >= 0; i--) {
+        if (this.messages[i].role === 'assistant') {
+          this.messages[i].citations = d.citations
+          break
+        }
+      }
+    },
+    openCite(chunkId) {
+      uni.navigateTo({ url: '/pages/ai/citation?chunkId=' + chunkId })
+    },
+    replaceLastAssistant(content, type, data, logId) {
       const msgs = this.messages
       for (let i = msgs.length - 1; i >= 0; i--) {
         if (msgs[i].role === 'assistant') {
           msgs[i].content = content
           msgs[i].type = type
           msgs[i].data = data
+          msgs[i].logId = logId
           break
         }
       }
+    },
+    async sendFb(m, type) {
+      if (!m.logId) return
+      if (type === 2) {
+        // 无用需选原因，用于知识修订归因（F-05）
+        uni.showActionSheet({
+          itemList: ['答非所问', '内容有误', '信息过时', '太笼统', '其他'],
+          success: (res) => {
+            const codes = ['OFF_TOPIC', 'WRONG_FACT', 'OUTDATED', 'TOO_VAGUE', 'OTHER']
+            this.doFb(m, 2, codes[res.tapIndex])
+          }
+        })
+        return
+      }
+      this.doFb(m, 1, null)
+    },
+    async doFb(m, type, reasonCode) {
+      try {
+        await post('/ai/qa/feedback', { logId: m.logId, type, reasonCode })
+        m.fb = type
+        uni.showToast({ title: type === 1 ? '感谢反馈' : '已记录，我们会改进', icon: 'none' })
+      } catch (e) { /* 已提示 */ }
+    },
+    async askHandoff(m) {
+      if (!m.logId) return
+      try {
+        await post('/ai/qa/handoff', { logId: m.logId })
+        uni.showToast({ title: '已转给教练，稍后回复', icon: 'none' })
+      } catch (e) { /* 已提示 */ }
     },
     pushMsg(role, content, type) {
       this.messages.push({ role, content, type })
@@ -182,6 +258,25 @@ export default {
     goPlan(planId) {
       uni.navigateTo({ url: '/pages/plan/detail?id=' + planId })
     },
+    async syncSession() {
+      try {
+        const hist = await get('/ai/session')
+        if (Array.isArray(hist)) {
+          this.messages = hist
+            .filter(m => m && m.content)
+            .map(m => ({ role: m.role, content: m.content, type: 'text', data: null }))
+        }
+      } catch (e) { /* 未登录或异常时保持现状 */ }
+    },
+    async newSession() {
+      try {
+        await post('/ai/session/new')
+        this.messages = []
+        this.waiting = false
+        uni.showToast({ title: '已开始新对话', icon: 'none' })
+      } catch (e) { /* 已提示 */ }
+    },
+    goSessions() { uni.navigateTo({ url: '/pages/ai/sessions' }) },
     scrollBottom() {
       this.$nextTick(() => { this.scrollTo = 'msg-bottom' })
     },
@@ -193,6 +288,58 @@ export default {
 </script>
 
 <style>
+.session-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16rpx 28rpx;
+  background: #fff;
+  border-bottom: 1rpx solid #eef1ef;
+}
+.session-title { font-size: 26rpx; font-weight: 600; color: #3c4a44; }
+.session-actions { display: flex; gap: 22rpx; }
+.session-act { font-size: 24rpx; color: #10b981; }
+.cite-block {
+  margin-top: 12rpx;
+  padding-top: 10rpx;
+  border-top: 1rpx dashed #dfe6e2;
+}
+.cite-label { font-size: 20rpx; color: #9aa8a1; }
+.cite-item {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  padding: 8rpx 0;
+}
+.cite-idx { font-size: 20rpx; color: #0e8f64; flex-shrink: 0; }
+.cite-title {
+  flex: 1;
+  font-size: 22rpx;
+  color: #2f7d5d;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cite-arrow { font-size: 24rpx; color: #b6c2bb; flex-shrink: 0; }
+.fb-row {
+  display: flex;
+  gap: 18rpx;
+  margin-top: 12rpx;
+  padding-top: 10rpx;
+  border-top: 1rpx solid rgba(16, 185, 129, 0.12);
+}
+.fb-btn {
+  font-size: 22rpx;
+  color: #8b968f;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  background: #f5f7f6;
+}
+.fb-btn.on {
+  color: #0e8f64;
+  background: #e7f7f0;
+  font-weight: 600;
+}
 page {
   height: 100%;
   background: #f5f6f8;

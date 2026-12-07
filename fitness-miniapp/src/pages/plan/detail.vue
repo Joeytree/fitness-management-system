@@ -4,6 +4,7 @@
       <view class="name">{{ detail.plan.name }}</view>
       <view class="meta">
         <text class="pill">{{ goalText(detail.plan.goal) }}</text>
+        <text v-if="isCoachPlan" class="pill coach-pill">教练指派</text>
         <text class="muted">{{ detail.plan.cycle }}</text>
       </view>
     </view>
@@ -29,9 +30,12 @@
       </view>
     </view>
 
-    <view class="ops">
+    <view class="ops" v-if="!isCoachPlan">
       <button class="op-btn edit" @click="goEdit">编辑计划</button>
       <button class="op-btn del" @click="onDelete">删除计划</button>
+    </view>
+    <view class="ops" v-else>
+      <view class="coach-tip">本计划由教练制定，只读执行；如需调整请联系教练。</view>
     </view>
 
     <button class="btn-primary start-btn" @click="startTrain">开始训练（第一天）</button>
@@ -67,6 +71,9 @@ export default {
         ;(map[w] = map[w] || []).push(d)
       }
       return Object.keys(map).sort((a, b) => a - b).map(k => ({ week: Number(k), days: map[k] }))
+    },
+    isCoachPlan() {
+      return !!(this.detail.plan && this.detail.plan.coachId)
     }
   },
   methods: {
@@ -138,6 +145,17 @@ export default {
   padding: 6rpx 20rpx;
   border-radius: 999rpx;
   font-size: 22rpx;
+}
+.coach-pill {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.coach-tip {
+  width: 100%;
+  text-align: center;
+  font-size: 24rpx;
+  color: #9ca3af;
+  padding: 24rpx 0;
 }
 .section-title {
   font-size: 32rpx;

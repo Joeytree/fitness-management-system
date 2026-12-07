@@ -85,6 +85,16 @@
         <text class="menu-label">消息通知</text>
         <text class="menu-arrow">›</text>
       </view>
+      <view class="menu-item" @click="go('/pages/coach/binding')">
+        <text class="menu-ico">🤝</text>
+        <text class="menu-label">我的教练</text>
+        <text class="menu-arrow">›</text>
+      </view>
+      <view class="menu-item" @click="go('/pages/coach/chat')">
+        <text class="menu-ico">💬</text>
+        <text class="menu-label">教练沟通（消息/反馈/点评）</text>
+        <text class="menu-arrow">›</text>
+      </view>
     </view>
 
     <button class="logout-btn" @click="doLogout">退出登录</button>
