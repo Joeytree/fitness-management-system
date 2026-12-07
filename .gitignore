@@ -93,3 +93,16 @@ overview.md
 毕设支持/
 # 页面预览 HTML（统一 glob，新增预览无需再改此处）
 *-preview.html
+
+# ---------- 会话凭据与临时产物（严禁入库） ----------
+token.txt
+token2.txt
+login.json
+login2.json
+login*.json
+_sid.txt
+_home-shot.png
+_login_shot.png
+home-page-result.png
+_tmp_*/
+fitness-backend/backup/
