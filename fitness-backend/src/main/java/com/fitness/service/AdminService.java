@@ -64,7 +64,7 @@ public class AdminService {
     private final JwtUtil jwtUtil;
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
 
-    public Map<String, Object> login(String username, String password) {
+    public Map<String, Object> login(String username, String password, String requestedRole) {
         Admin admin = adminMapper.selectOne(new LambdaQueryWrapper<Admin>()
                 .eq(Admin::getUsername, username));
         if (admin == null || !encoder.matches(password, admin.getPassword())) {
@@ -73,11 +73,47 @@ public class AdminService {
         if (admin.getStatus() == null || admin.getStatus() != 1) {
             throw new BusinessException(ResultCode.ACCOUNT_DISABLED, "账号已禁用");
         }
+
+        // 角色维度校验：账号实际角色必须与所选角色一致，防止越权登录
+        Role actual = admin.getRoleId() != null ? roleMapper.selectById(admin.getRoleId()) : null;
+        String actualCode = actual == null || actual.getCode() == null ? "" : actual.getCode();
+        String group = switch (actualCode) {
+            case "SUPER_ADMIN" -> "admin";
+            case "EDITOR" -> "editor";
+            case "COACH" -> "coach";
+            default -> null;
+        };
+        if (group == null) {
+            throw new BusinessException(ResultCode.FORBIDDEN, "该账号暂未开通 PC 管理端登录权限");
+        }
+        if (requestedRole != null && !requestedRole.isBlank() && !group.equals(requestedRole)) {
+            String actualLabel = switch (group) {
+                case "admin" -> "系统管理员";
+                case "editor" -> "内容编辑";
+                default -> "教练";
+            };
+            String wantLabel = switch (requestedRole) {
+                case "admin" -> "系统管理员";
+                case "editor" -> "内容编辑";
+                case "coach" -> "教练";
+                default -> requestedRole;
+            };
+            throw new BusinessException(ResultCode.FORBIDDEN,
+                    "该账号属于「" + actualLabel + "」，当前选择的是「" + wantLabel + "」，请切换角色后登录");
+        }
+
         String token = jwtUtil.generateToken(admin.getId(), "admin");
         admin.setPassword(null);
         Map<String, Object> data = new HashMap<>();
         data.put("token", token);
         data.put("admin", admin);
+        data.put("roleCode", actualCode);
+        data.put("roleGroup", group);
+        data.put("target", switch (group) {
+            case "coach" -> "/coach/student";
+            case "editor" -> "/course";
+            default -> "/dashboard";
+        });
         return data;
     }
 
@@ -320,5 +356,16 @@ public class AdminService {
         if (status != null) admin.setStatus(status);
         adminMapper.updateById(admin);
         return admin;
+    }
+
+    public void deleteAdmin(Long id) {
+        Admin admin = adminMapper.selectById(id);
+        if (admin == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "管理员不存在");
+        }
+        if ("admin".equals(admin.getUsername())) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "不能删除主账号");
+        }
+        adminMapper.deleteById(id);
     }
 }

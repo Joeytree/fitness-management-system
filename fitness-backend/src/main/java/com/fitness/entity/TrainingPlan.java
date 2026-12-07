@@ -17,6 +17,8 @@ public class TrainingPlan {
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long userId;
+    /** 教练 ID（admin.id，非空表示教练指派/教练模板，学员只读） */
+    private Long coachId;
     private String name;
     private Integer goal;
     private Integer level;

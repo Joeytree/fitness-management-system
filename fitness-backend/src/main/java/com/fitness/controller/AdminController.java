@@ -15,6 +15,7 @@ import com.fitness.security.RequireAdmin;
 import com.fitness.service.AdminService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -108,5 +109,11 @@ public class AdminController {
     @PutMapping("/admin/{id}")
     public Result<Admin> updateAdmin(@PathVariable Long id, @Valid @RequestBody AdminUpdateRequest req) {
         return Result.ok(adminService.updateAdmin(id, req.getNickname(), req.getRoleId(), req.getStatus()));
+    }
+
+    @DeleteMapping("/admin/{id}")
+    public Result<Void> deleteAdmin(@PathVariable Long id) {
+        adminService.deleteAdmin(id);
+        return Result.ok();
     }
 }

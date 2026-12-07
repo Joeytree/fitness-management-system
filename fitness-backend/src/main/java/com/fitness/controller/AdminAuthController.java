@@ -1,8 +1,9 @@
 package com.fitness.controller;
 
+import com.fitness.common.BusinessException;
 import com.fitness.common.Result;
+import com.fitness.common.ResultCode;
 import com.fitness.dto.AdminLoginRequest;
-import com.fitness.security.RequireAdmin;
 import com.fitness.security.UserContext;
 import com.fitness.service.AdminService;
 import jakarta.validation.Valid;
@@ -27,12 +28,15 @@ public class AdminAuthController {
 
     @PostMapping("/login")
     public Result<Map<String, Object>> login(@Valid @RequestBody AdminLoginRequest req) {
-        return Result.ok(adminService.login(req.getUsername(), req.getPassword()));
+        return Result.ok(adminService.login(req.getUsername(), req.getPassword(), req.getRole()));
     }
 
     @GetMapping("/me")
-    @RequireAdmin
     public Result<Map<String, Object>> me() {
+        // 仅管理员登录态（含教练）可查自身信息；教练需据此拿到 COACH 角色与菜单权限
+        if (!UserContext.isAdmin()) {
+            throw new BusinessException(ResultCode.UNAUTHORIZED, "未登录");
+        }
         return Result.ok(adminService.me(UserContext.getUserId()));
     }
 }
