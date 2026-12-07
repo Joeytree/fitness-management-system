@@ -65,6 +65,10 @@ public class AdminContentService {
         LambdaQueryWrapper<Course> wrapper = new LambdaQueryWrapper<>();
         if (status != null) {
             wrapper.eq(Course::getStatus, status);
+        } else {
+            // 默认排除 status=4（AI/教练生成的仅本人可见课），避免淹没公共课程库；
+            // 需要查看时由「AI 课程治理」页显式按 status=4 查询。
+            wrapper.ne(Course::getStatus, 4);
         }
         if (StringUtils.hasText(keyword)) {
             wrapper.like(Course::getName, keyword);

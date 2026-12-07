@@ -8,17 +8,19 @@ import com.fitness.agent.dto.AiCourseResult;
 import com.fitness.agent.dto.AiFeedbackRequest;
 import com.fitness.agent.dto.AiPlanCourse;
 import com.fitness.agent.dto.IntentResult;
-import com.fitness.agent.knowledge.KnowledgeSearch;
+import com.fitness.agent.knowledge.ChunkHit;
+import com.fitness.agent.knowledge.KnowledgeRetriever;
 import com.fitness.agent.llm.DeepSeekClient;
 import com.fitness.agent.rule.CourseAssembler;
 import com.fitness.agent.rule.PlanAssembler;
 import com.fitness.agent.safety.SafetyGuard;
 import com.fitness.agent.session.AiSessionService;
 import com.fitness.common.BusinessException;
+import com.fitness.service.AiConfigService;
+import com.fitness.service.AiQaLogService;
 import com.fitness.common.ResultCode;
 import com.fitness.entity.Course;
 import com.fitness.entity.CourseAction;
-import com.fitness.entity.KnowledgeQa;
 import com.fitness.entity.PlanCourse;
 import com.fitness.entity.TrainingPlan;
 import com.fitness.entity.TrainingRecord;
@@ -51,7 +53,9 @@ public class AgentOrchestrator {
     private final CourseAssembler courseAssembler;
     private final PlanAssembler planAssembler;
     private final SafetyGuard safetyGuard;
-    private final KnowledgeSearch knowledgeSearch;
+    private final KnowledgeRetriever knowledgeRetriever;
+    private final AiQaLogService qaLogService;
+    private final AiConfigService aiConfigService;
     private final UserMapper userMapper;
     private final AiSessionService sessionService;
     private final CourseMapper courseMapper;
@@ -70,6 +74,11 @@ public class AgentOrchestrator {
             }
         }
         if (block != null) {
+            try {
+                qaLogService.recordSafety(userId, input, safetyGuard.hitWord(input),
+                        safetyGuard.hitWord(input) != null ? 1 : 2);
+            } catch (Exception ignored) {
+            }
             return AgentResponse.of("text", block, null);
         }
 
@@ -84,6 +93,36 @@ public class AgentOrchestrator {
             case "create_plan" -> createPlan(userId, intent, input);
             default -> chat(userId, input);
         };
+    }
+
+    /** F-13：流式入口。问答分支边生成边回调，其余分支一次性回调 */
+    public AgentResponse handleStream(Long userId, String input, java.util.function.Consumer<String> sink) {
+        String block = safetyGuard.check(input);
+        if (block == null && deepSeekClient.isConfigured() && deepSeekClient.isUnsafe(input)) {
+            block = "该话题涉及健康与安全，建议咨询专业医生或教练，我无法提供相关建议。";
+        }
+        if (block != null) {
+            try {
+                String hit = safetyGuard.hitWord(input);
+                qaLogService.recordSafety(userId, input, hit, hit != null ? 1 : 2);
+            } catch (Exception ignored) {
+            }
+            if (sink != null) sink.accept(block);
+            return AgentResponse.of("text", block, null);
+        }
+
+        IntentResult intent = recognize(input);
+        String it = intent.getIntent() == null ? "chat" : intent.getIntent();
+        if ("ask_question".equals(it)) {
+            return answerQuestion(userId, intent, input, sink);
+        }
+        AgentResponse resp = switch (it) {
+            case "recommend_course" -> recommendCourse(userId, intent, input);
+            case "create_plan" -> createPlan(userId, intent, input);
+            default -> chat(userId, input);
+        };
+        if (sink != null && resp.getContent() != null) sink.accept(resp.getContent());
+        return resp;
     }
 
     /** 直接课程生成（REST /api/ai/course，跳过意图识别），自动补全用户画像与禁忌并落库 */
@@ -191,26 +230,135 @@ public class AgentOrchestrator {
     }
 
     private AgentResponse answerQuestion(Long userId, IntentResult intent, String input) {
+        return answerQuestion(userId, intent, input, null);
+    }
+
+    private AgentResponse answerQuestion(Long userId, IntentResult intent, String input,
+                                         java.util.function.Consumer<String> sink) {
+        long started = System.currentTimeMillis();
         String q = intent.getQuestion() != null ? intent.getQuestion() : input;
-        KnowledgeQa qa = knowledgeSearch.search(q);
+
+        int topK = aiConfigService.getInt("retrieval.topK", 3);
+        double minScore = aiConfigService.getDouble("retrieval.threshold", 0.45);
+        double highConfidence = aiConfigService.getDouble("retrieval.highConfidence", 0.6);
+        KnowledgeRetriever.Result retrieval = knowledgeRetriever.retrieve(q, topK, minScore);
+        ChunkHit top = retrieval.hasEvidence() ? retrieval.hits().get(0) : null;
+        double confidence = retrieval.topConfidence();
+
         String answer;
-        if (qa != null) {
-            answer = qa.getAnswer();
-            if (qa.getSource() != null && !qa.getSource().isBlank()) {
-                answer += "\n（来源：" + qa.getSource() + "）";
-            }
+        int answerType;
+        boolean cited = false;
+        String model = null;
+
+        if (top != null && confidence >= highConfidence) {
+            // 高置信：直接给标准答案，不调模型（快、稳、可解释）
+            answer = knowledgeRetriever.answerText(top);
+            String src = knowledgeRetriever.sourceText(top);
+            if (src != null && !src.isBlank()) answer += "\n（来源：" + src + "）";
+            answerType = 1;
+            cited = true;
+            if (sink != null) sink.accept(answer);
+        } else if (top == null) {
+            // 无有效证据：拒答，不调模型（机制上关闭幻觉）；问题由上层写入未命中池
+            answer = "这个问题在现有资料里没有可靠依据，我不做推测。建议点下方「转教练」让教练帮你确认，"
+                    + "或换个更具体的问法（说明训练部位、器械或目标）。";
+            answerType = 4;
+            if (sink != null) sink.accept(answer);
         } else if (deepSeekClient.isConfigured()) {
-            answer = deepSeekClient.answerQuestion(q);
-            if (answer == null || answer.isBlank()) {
-                answer = "抱歉，这个问题我暂时无法回答，建议咨询专业教练。";
+            // 中/低置信：受控生成，只依据检索资料；低置信也要留痕进未命中池
+            String context = buildContext(retrieval.hits());
+            String generated = sink != null
+                    ? deepSeekClient.streamRag(q, context, historyFor(userId), sink)
+                    : deepSeekClient.answerRag(q, context, historyFor(userId));
+            model = deepSeekClient.currentModel();
+            if (generated == null || generated.isBlank()) {
+                answer = "抱歉，这个问题我暂时无法回答，建议咨询专业教练或教练沟通。";
+                answerType = 4;
+            } else {
+                answer = generated;
+                answerType = top != null ? 2 : 3;
+                if (top != null) {
+                    cited = true;
+                    String src = knowledgeRetriever.sourceText(top);
+                    if (src != null && !src.isBlank()) {
+                        answer += "\n（来源：" + src + "）";
+                        if (sink != null) sink.accept("\n（来源：" + src + "）");
+                    }
+                }
             }
         } else {
             answer = "抱歉，这个问题我暂时无法回答，建议咨询专业教练。";
+            answerType = 4;
+        }
+
+        Long logId = null;
+        try {
+            logId = qaLogService.record(userId, sessionService.currentSid(userId), q, answer, answerType,
+                    intent.getIntent(), retrieval.hits(),
+                    top == null ? 0d : top.getScore() == null ? 0d : top.getScore(),
+                    confidence, cited, model, System.currentTimeMillis() - started);
+            if (!retrieval.hasEvidence()) qaLogService.recordUnknown(q, logId);
+        } catch (Exception ignored) {
+            // 日志失败不影响回答
         }
 
         sessionService.append(userId, "user", input);
         sessionService.append(userId, "assistant", answer);
-        return AgentResponse.of("text", answer, null);
+
+        // 把 logId 与置信度回传前端，用于「有用/无用/转人工」挂载
+        Map<String, Object> extra = new java.util.LinkedHashMap<>();
+        extra.put("logId", logId);
+        extra.put("answerType", answerType);
+        extra.put("confidence", confidence);
+        extra.put("cited", cited);
+        extra.put("citations", buildCitations(retrieval.hits(), cited));
+        extra.put("canHandoff", answerType == 4);
+        return AgentResponse.of("text", answer, extra);
+    }
+
+    /** 引用清单：最多 3 条，供前端渲染可点开的引用卡片（F-03） */
+    private List<Map<String, Object>> buildCitations(List<ChunkHit> hits, boolean cited) {
+        List<Map<String, Object>> list = new ArrayList<>();
+        if (!cited || hits == null || hits.isEmpty()) return list;
+        int idx = 0;
+        for (ChunkHit h : hits) {
+            if (++idx > 3) break;
+            Map<String, Object> c = new java.util.LinkedHashMap<>();
+            c.put("index", idx);
+            c.put("chunkId", h.getId());
+            c.put("sourceType", h.getSourceType());
+            c.put("title", h.getTitle());
+            String content = h.getContent() == null ? "" : h.getContent().replaceAll("\\s+", " ").trim();
+            c.put("excerpt", content.length() > 56 ? content.substring(0, 56) + "…" : content);
+            c.put("source", knowledgeRetriever.sourceText(h));
+            list.add(c);
+        }
+        return list;
+    }
+
+    /** 注入最近 N 轮历史，解决多轮上下文失效（G1） */
+    private List<Map<String, String>> historyFor(Long userId) {
+        int rounds = aiConfigService.getInt("chat.historyRounds", 4);
+        if (rounds <= 0) return List.of();
+        List<Map<String, String>> all = sessionService.load(userId);
+        if (all.isEmpty()) return List.of();
+        int from = Math.max(0, all.size() - rounds * 2);
+        return new java.util.ArrayList<>(all.subList(from, all.size()));
+    }
+
+    /** 把命中切片拼成紧凑资料块，控制 token */
+    private String buildContext(List<ChunkHit> hits) {
+        if (hits == null || hits.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        int i = 1;
+        for (ChunkHit h : hits) {
+            String content = h.getContent() == null ? "" : h.getContent();
+            if (content.length() > 600) content = content.substring(0, 600);
+            sb.append('[').append(i++).append("] ")
+              .append(h.getTitle() == null ? "" : h.getTitle()).append("：")
+              .append(content).append('\n');
+        }
+        return sb.toString();
     }
 
     /** 学习计划生成（F7）：规则引擎生成 N 周计划并落库 training_plan + plan_course */
@@ -361,6 +509,11 @@ public class AgentOrchestrator {
             block = "该话题涉及健康与安全，建议咨询专业医生或教练，我无法提供相关建议。";
         }
         if (block != null) {
+            try {
+                String hit = safetyGuard.hitWord(question);
+                qaLogService.recordSafety(userId, question, hit, hit != null ? 1 : 2);
+            } catch (Exception ignored) {
+            }
             return AgentResponse.of("text", block, null);
         }
         IntentResult intent = new IntentResult();

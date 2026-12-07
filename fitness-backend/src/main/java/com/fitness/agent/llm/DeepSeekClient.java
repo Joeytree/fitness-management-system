@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fitness.agent.dto.AiCourseResult;
 import com.fitness.agent.dto.IntentResult;
+import com.fitness.service.AiModelConfigService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -26,23 +27,27 @@ public class DeepSeekClient {
     private final String model;
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
+    private final AiModelConfigService modelConfigService;
 
     public DeepSeekClient(
             @Value("${ai.deepseek.api-key:}") String apiKey,
             @Value("${ai.deepseek.base-url:https://api.deepseek.com}") String baseUrl,
             @Value("${ai.deepseek.model:deepseek-chat}") String model,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            AiModelConfigService modelConfigService) {
         this.apiKey = apiKey;
         this.model = model;
         this.objectMapper = objectMapper;
+        this.modelConfigService = modelConfigService;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(5000);
         factory.setReadTimeout(60000);
         this.restClient = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
     }
 
+    /** 后台配置了默认模型，或 yml 里配了 Key，即视为可用 */
     public boolean isConfigured() {
-        return apiKey != null && !apiKey.isBlank();
+        return modelConfigService.active() != null || (apiKey != null && !apiKey.isBlank());
     }
 
     /** 意图识别 + 槽位抽取；失败返回 null（上层降级） */
@@ -131,19 +136,150 @@ public class DeepSeekClient {
     }
 
     private String chat(String system, String user, boolean jsonMode) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", model);
-        body.put("messages", List.of(
+        List<Map<String, Object>> messages = List.of(
                 Map.of("role", "system", "content", system),
-                Map.of("role", "user", "content", user == null ? "" : user)));
-        body.put("temperature", 0.1);
+                Map.of("role", "user", "content", user == null ? "" : user));
+        return chatMessages(messages, 0.1, jsonMode, 800);
+    }
+
+    /** F-04：受控生成。只依据检索到的资料作答；资料为空时明确拒答，不编造。 */
+    public String answerRag(String question, String context, List<Map<String, String>> history) {
+        String system = """
+                你是智慧健身系统的 AI 私教。回答必须遵守：
+                1) 只依据【资料】中的内容作答，不得编造数字、结论或来源；
+                2) 【资料】没有覆盖时，直接回答「资料里暂时没有相关说明，建议咨询专业教练」，不要自行发挥；
+                3) 回答用简体中文，控制在 200 字以内，必要时用 2~4 条要点；
+                4) 不要输出「资料1」「[1]」等内部编号。
+
+                【资料】
+                """ + (context == null || context.isBlank() ? "（无）" : context);
+
+        List<Map<String, Object>> messages = new java.util.ArrayList<>();
+        messages.add(Map.of("role", "system", "content", system));
+        if (history != null) {
+            for (Map<String, String> h : history) {
+                String role = h.get("role");
+                String content = h.get("content");
+                if (role == null || content == null || content.isBlank()) continue;
+                if (!"user".equals(role) && !"assistant".equals(role)) continue;
+                messages.add(Map.of("role", role, "content", content));
+            }
+        }
+        messages.add(Map.of("role", "user", "content", question == null ? "" : question));
+        return chatMessages(messages, 0.2, false, 600);
+    }
+
+    /** F-13 真流式：SSE 逐段回调；失败返回 null，由调用方回退 */
+    public String streamRag(String question, String context, List<Map<String, String>> history,
+                            java.util.function.Consumer<String> onDelta) {
+        List<Map<String, Object>> messages = buildRagMessages(question, context, history);
+        return chatStream(messages, 0.2, 600, onDelta);
+    }
+
+    private List<Map<String, Object>> buildRagMessages(String question, String context,
+                                                       List<Map<String, String>> history) {
+        String system = """
+                你是智慧健身系统的 AI 私教。回答必须遵守：
+                1) 只依据【资料】中的内容作答，不得编造数字、结论或来源；
+                2) 【资料】没有覆盖时，直接回答「资料里暂时没有相关说明，建议咨询专业教练」，不要自行发挥；
+                3) 回答用简体中文，控制在 200 字以内。
+
+                【资料】
+                """ + (context == null || context.isBlank() ? "（无）" : context);
+        List<Map<String, Object>> messages = new java.util.ArrayList<>();
+        messages.add(Map.of("role", "system", "content", system));
+        if (history != null) {
+            for (Map<String, String> h : history) {
+                String role = h.get("role");
+                String content = h.get("content");
+                if (role == null || content == null || content.isBlank()) continue;
+                if (!"user".equals(role) && !"assistant".equals(role)) continue;
+                messages.add(Map.of("role", role, "content", content));
+            }
+        }
+        messages.add(Map.of("role", "user", "content", question == null ? "" : question));
+        return messages;
+    }
+
+    private String chatStream(List<Map<String, Object>> messages, double temperature, int maxTokens,
+                              java.util.function.Consumer<String> onDelta) {
+        AiModelConfigService.Runtime rt = modelConfigService.active();
+        RestClient client = rt != null ? rt.client() : restClient;
+        String useModel = rt != null && rt.model() != null ? rt.model() : model;
+        String useKey = rt != null && rt.apiKey() != null ? rt.apiKey() : apiKey;
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", useModel);
+        body.put("messages", messages);
+        body.put("temperature", temperature);
+        body.put("max_tokens", maxTokens);
+        body.put("stream", true);
+
+        StringBuilder full = new StringBuilder();
+        try {
+            client.post()
+                    .uri("/chat/completions")
+                    .header("Authorization", "Bearer " + useKey)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.TEXT_EVENT_STREAM)
+                    .body(body)
+                    .exchange((request, response) -> {
+                        if (response.getStatusCode().isError()) {
+                            return null;
+                        }
+                        try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                                new java.io.InputStreamReader(response.getBody(), java.nio.charset.StandardCharsets.UTF_8))) {
+                            String line;
+                            while ((line = reader.readLine()) != null) {
+                                if (!line.startsWith("data:")) continue;
+                                String payload = line.substring(5).trim();
+                                if (payload.isEmpty() || "[DONE]".equals(payload)) continue;
+                                try {
+                                    JsonNode node = objectMapper.readTree(payload);
+                                    String delta = node.path("choices").path(0).path("delta")
+                                            .path("content").asText("");
+                                    if (!delta.isEmpty()) {
+                                        full.append(delta);
+                                        if (onDelta != null) onDelta.accept(delta);
+                                    }
+                                } catch (Exception ignored) {
+                                    // 单行解析失败不影响后续
+                                }
+                            }
+                        }
+                        return full.toString();
+                    });
+        } catch (Exception e) {
+            return null;
+        }
+        return full.length() == 0 ? null : full.toString();
+    }
+
+    /** 当前生效的模型名（后台配置优先），用于日志留痕 */
+    public String currentModel() {
+        AiModelConfigService.Runtime rt = modelConfigService.active();
+        return rt != null && rt.model() != null ? rt.model() : model;
+    }
+
+    private String chatMessages(List<Map<String, Object>> messages, double temperature,
+                                boolean jsonMode, int maxTokens) {
+        AiModelConfigService.Runtime rt = modelConfigService.active();
+        RestClient client = rt != null ? rt.client() : restClient;
+        String useModel = rt != null && rt.model() != null ? rt.model() : model;
+        String useKey = rt != null && rt.apiKey() != null ? rt.apiKey() : apiKey;
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", useModel);
+        body.put("messages", messages);
+        body.put("temperature", temperature);
+        body.put("max_tokens", maxTokens);
         if (jsonMode) {
             body.put("response_format", Map.of("type", "json_object"));
         }
 
-        String resp = restClient.post()
+        String resp = client.post()
                 .uri("/chat/completions")
-                .header("Authorization", "Bearer " + apiKey)
+                .header("Authorization", "Bearer " + useKey)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(body)
                 .retrieve()

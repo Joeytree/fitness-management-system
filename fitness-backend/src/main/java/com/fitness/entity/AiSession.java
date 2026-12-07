@@ -22,4 +22,9 @@ public class AiSession {
     /** 对话消息（JSON，近 N 轮） */
     private String messages;
     private LocalDateTime createTime;
+    /** F-15：会话标题（首问摘要）、消息数、更新时间、软删 */
+    private String title;
+    private Integer messageCount;
+    private LocalDateTime updateTime;
+    private Integer deleted;
 }

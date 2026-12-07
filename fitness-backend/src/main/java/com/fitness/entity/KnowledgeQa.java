@@ -27,4 +27,17 @@ public class KnowledgeQa {
     /** 1上架/0下架 */
     private Integer status;
     private LocalDateTime createTime;
+
+    // ---- 批 1 新增字段 ----
+    private Long docId;
+    private String synonyms;
+    private String tags;
+    private Long ownerId;
+    private java.time.LocalDate reviewDue;
+    private Integer version;
+    private Integer hitCount;
+    private Integer helpfulCount;
+    private Integer unhelpfulCount;
+    private Long createBy;
+    private LocalDateTime updateTime;
 }

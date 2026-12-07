@@ -12,13 +12,18 @@ import com.fitness.common.Result;
 import com.fitness.common.ResultCode;
 import com.fitness.security.RequireLogin;
 import com.fitness.security.UserContext;
+import com.fitness.service.AiCitationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.http.MediaType;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import java.util.concurrent.CompletableFuture;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -34,6 +39,14 @@ public class AiController {
 
     private final AgentOrchestrator orchestrator;
     private final AiSessionService sessionService;
+    private final AiCitationService citationService;
+
+    /** 引用详情（F-03）：点开答案引用卡片查看原文，仅已发布内容可查 */
+    @GetMapping("/knowledge/{chunkId}")
+    @RequireLogin
+    public Result<Map<String, Object>> citation(@PathVariable Long chunkId) {
+        return Result.ok(citationService.detail(chunkId));
+    }
 
     /** 统一对话（非流式） */
     @PostMapping("/chat")
@@ -77,11 +90,68 @@ public class AiController {
         return Result.ok(orchestrator.answer(UserContext.getUserId(), q));
     }
 
-    /** 查询会话历史（Redis 近 N 轮） */
+    /** F-13 流式问答（SSE）：用于 H5/调试，小程序仍走 WebSocket */
+    @GetMapping(value = "/qa/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @RequireLogin
+    public SseEmitter qaStream(@RequestParam String q) {
+        if (q == null || q.isBlank()) {
+            throw new BusinessException(ResultCode.BAD_REQUEST, "请输入问题");
+        }
+        Long userId = UserContext.getUserId();
+        SseEmitter emitter = new SseEmitter(180_000L);
+        CompletableFuture.runAsync(() -> {
+            try {
+                AgentResponse resp = orchestrator.handleStream(userId, q, delta -> {
+                    try {
+                        emitter.send(SseEmitter.event().name("delta").data(delta));
+                    } catch (Exception ignored) {
+                    }
+                });
+                java.util.Map<String, Object> done = new java.util.LinkedHashMap<>();
+                done.put("content", resp.getContent());
+                done.put("data", resp.getData());
+                emitter.send(SseEmitter.event().name("done").data(done));
+                emitter.complete();
+            } catch (Exception e) {
+                emitter.completeWithError(e);
+            }
+        });
+        return emitter;
+    }
+
+    /** 查询会话历史（当前会话，Redis 近 N 轮） */
     @GetMapping("/session")
     @RequireLogin
-    public Result<List<Map<String, String>>> session() {
-        return Result.ok(sessionService.load(UserContext.getUserId()));
+    public Result<List<Map<String, String>>> session(@RequestParam(required = false) String sid) {
+        Long userId = UserContext.getUserId();
+        return Result.ok(sid == null || sid.isBlank()
+                ? sessionService.load(userId)
+                : sessionService.load(userId, sid));
+    }
+
+    /** 当前会话 id */
+    @GetMapping("/session/current")
+    @RequireLogin
+    public Result<Map<String, String>> currentSession() {
+        return Result.ok(Map.of("sessionId", sessionService.currentSid(UserContext.getUserId())));
+    }
+
+    /** 新建会话（F-15） */
+    @PostMapping("/session/new")
+    @RequireLogin
+    public Result<Map<String, String>> newSession() {
+        return Result.ok(Map.of("sessionId", sessionService.newSession(UserContext.getUserId())));
+    }
+
+    /** 切换会话 */
+    @PostMapping("/session/switch")
+    @RequireLogin
+    public Result<Void> switchSession(@RequestBody Map<String, String> body) {
+        String sid = body.get("sid");
+        if (!sessionService.switchSession(UserContext.getUserId(), sid)) {
+            throw new BusinessException(ResultCode.FORBIDDEN, "会话不存在或无权访问");
+        }
+        return Result.ok();
     }
 
     /** 会话列表（分页，摘要） */

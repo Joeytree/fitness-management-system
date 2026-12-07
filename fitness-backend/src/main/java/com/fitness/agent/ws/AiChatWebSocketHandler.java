@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fitness.agent.dto.AgentResponse;
 import com.fitness.agent.orchestrate.AgentOrchestrator;
+import com.fitness.service.AiConfigService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
@@ -25,6 +26,7 @@ import java.util.Map;
 public class AiChatWebSocketHandler extends TextWebSocketHandler {
 
     private final AgentOrchestrator orchestrator;
+    private final AiConfigService aiConfigService;
     private final ObjectMapper objectMapper;
 
     @Override
@@ -55,11 +57,32 @@ public class AiChatWebSocketHandler extends TextWebSocketHandler {
             return;
         }
 
-        AgentResponse resp = orchestrator.handle(userId, content);
-        stream(session, resp);
+        // F-13：开启后按 token 增量推送；关闭则沿用整段生成后切分
+        boolean streaming = aiConfigService.getInt("stream.enabled", 1) == 1;
+        AgentResponse resp;
+        if (streaming) {
+            resp = orchestrator.handleStream(userId, content, delta -> {
+                try {
+                    session.sendMessage(new TextMessage(json("chunk", delta, null)));
+                } catch (Exception ignored) {
+                }
+            });
+            sendDone(session, resp);
+        } else {
+            resp = orchestrator.handle(userId, content);
+            stream(session, resp);
+        }
     }
 
     /** 分段发送 chunk（模拟流式），最后发 done 帧带结构化数据 */
+    private void sendDone(WebSocketSession session, AgentResponse resp) throws Exception {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("type", resp.getType());
+        data.put("content", resp.getContent());
+        data.put("data", resp.getData());
+        session.sendMessage(new TextMessage(json("done", null, data)));
+    }
+
     private void stream(WebSocketSession session, AgentResponse resp) throws Exception {
         String content = resp.getContent() == null ? "" : resp.getContent();
         String[] segs = content.split("(?<=[。！？\\n])");
