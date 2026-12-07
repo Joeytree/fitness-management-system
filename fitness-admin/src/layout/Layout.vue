@@ -27,7 +27,7 @@
           <b>{{ currentTitle }}</b>
         </div>
         <div class="right">
-          <div class="bell" @click="$router.push('/review')" title="待审核内容">
+          <div class="bell" v-if="!isCoach" @click="$router.push('/review')" title="待审核内容">
             <el-icon :size="18"><Bell /></el-icon>
             <span v-if="pendingCount > 0" class="dot">{{ pendingCount }}</span>
           </div>
@@ -62,6 +62,7 @@ const route = useRoute()
 const router = useRouter()
 const store = useAdminStore()
 const nickname = ref(localStorage.getItem('admin_nickname') || '管理员')
+const isCoach = ref(false)
 
 const pendingCount = computed(() => store.pendingCount)
 
@@ -88,20 +89,54 @@ const menuGroups = [
     ]
   },
   {
+    title: 'AI 智教',
+    items: [
+      { label: '知识条目', code: 'ai:knowledge:qa', path: '/ai/knowledge/qa', icon: '📚' },
+      { label: '知识文档', code: 'ai:knowledge:doc', path: '/ai/knowledge/doc', icon: '📄' },
+      { label: '知识分类', code: 'ai:knowledge:cat', path: '/ai/knowledge/category', icon: '🗂️' },
+      { label: '知识生命周期', code: 'ai:knowledge:review', path: '/ai/knowledge/lifecycle', icon: '⏰' },
+      { label: '问答审计', code: 'ai:qa:view', path: '/ai/qa/log', icon: '🔍' },
+      { label: '反馈处理', code: 'ai:qa:feedback', path: '/ai/qa/feedback', icon: '💬' },
+      { label: '未命中问题', code: 'ai:qa:feedback', path: '/ai/qa/unknown', icon: '❓' },
+      { label: '人工工单', code: 'ai:qa:handoff', path: '/ai/qa/handoff', icon: '🎧' },
+      { label: '数据看板', code: 'ai:stat', path: '/ai/stat', icon: '📊' },
+      { label: '课程治理', code: 'ai:course', path: '/ai/course', icon: '🏋️' },
+      { label: '安全配置', code: 'ai:config:safety', path: '/ai/safety', icon: '🛡️' },
+      { label: '评测集', code: 'ai:qa:eval', path: '/ai/eval', icon: '🧪' },
+      { label: '模型配置', code: 'ai:model', path: '/ai/model', icon: '🧠' }
+    ]
+  },
+  {
     title: '系统管理',
     items: [
       { label: '角色管理', code: 'system:role', path: '/system/role', icon: '👤' },
       { label: '权限管理', code: 'system:permission', path: '/system/permission', icon: '🔐' },
-      { label: '管理员管理', code: 'system:admin', path: '/system/admin', icon: '🛡️' }
+      { label: '管理员管理', code: 'system:admin', path: '/system/admin', icon: '🛡️' },
+      { label: '教练管理', code: 'coach:manage', path: '/coach/manage', icon: '🏅' },
+      { label: '教练档案', code: 'coach:profile', path: '/coach/profile', icon: '📇' },
+      { label: '学员分配', code: 'coach:assign:exec', path: '/coach/assign', icon: '🧭' },
+    ]
+  },
+  {
+    title: '教练工作台',
+    coachOnly: true,
+    items: [
+      { label: '学员管理', code: 'coach:student', path: '/coach/student', icon: '👥' },
+      { label: '计划管理', code: 'coach:plan', path: '/coach/plan', icon: '📋' },
+      { label: '训练监督', code: 'coach:supervise', path: '/coach/supervise', icon: '📈' },
+      { label: '沟通反馈', code: 'coach:chat', path: '/coach/chat', icon: '💬' }
     ]
   }
 ]
 
 const visibleMenus = computed(() => {
-  return menuGroups.map(g => ({
-    ...g,
-    items: g.items.filter(m => store.hasAll || store.permissions.includes(m.code))
-  })).filter(g => g.items.length > 0)
+  return menuGroups
+    .filter(g => !g.coachOnly || isCoach.value)
+    .map(g => ({
+      ...g,
+      items: g.items.filter(m => store.hasAll || store.permissions.includes(m.code))
+    }))
+    .filter(g => g.items.length > 0)
 })
 
 const currentTitle = computed(() => {
@@ -133,6 +168,10 @@ async function loadAuth() {
     store.setPermissions(me.permissions)
     nickname.value = me.admin.nickname || me.admin.username
     localStorage.setItem('admin_nickname', nickname.value)
+    if (me.role && me.role.code === 'COACH') {
+      isCoach.value = true
+      return // 教练不加载管理员待审核计数，避免 401 被踢回登录
+    }
   } catch (e) { /* 忽略 */ }
   try {
     const count = await request.get('/admin/review/count')

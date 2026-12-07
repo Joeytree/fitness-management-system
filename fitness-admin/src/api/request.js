@@ -25,11 +25,15 @@ request.interceptors.response.use(
       localStorage.removeItem('admin_token')
       router.push('/login')
     }
-    ElMessage.error(res.message || '请求失败')
-    return Promise.reject(new Error(res.message || '请求失败'))
+    const silent = response.config && response.config.silent
+    if (!silent) ElMessage.error(res.message || '请求失败')
+    const err = new Error(res.message || '请求失败')
+    err.code = res.code
+    return Promise.reject(err)
   },
   error => {
-    ElMessage.error(error.message || '网络错误')
+    const silent = error.config && error.config.silent
+    if (!silent) ElMessage.error(error.message || '网络错误')
     return Promise.reject(error)
   }
 )

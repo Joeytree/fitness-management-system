@@ -24,7 +24,27 @@ const routes = [
       { path: 'article/edit', name: 'ArticleEdit', component: () => import('../views/article/ArticleEdit.vue'), meta: { title: '文章编辑' } },
       { path: 'system/role', name: 'RoleList', component: () => import('../views/system/RoleList.vue'), meta: { title: '角色管理' } },
       { path: 'system/permission', name: 'PermissionList', component: () => import('../views/system/PermissionList.vue'), meta: { title: '权限管理' } },
-      { path: 'system/admin', name: 'AdminList', component: () => import('../views/system/AdminList.vue'), meta: { title: '管理员管理' } }
+      { path: 'system/admin', name: 'AdminList', component: () => import('../views/system/AdminList.vue'), meta: { title: '管理员管理' } },
+      { path: 'ai/model', name: 'AiModelConfig', component: () => import('../views/ai/ModelConfig.vue'), meta: { title: '模型配置' } },
+      { path: 'ai/safety', name: 'AiSafety', component: () => import('../views/ai/Safety.vue'), meta: { title: '安全配置' } },
+      { path: 'ai/eval', name: 'AiEval', component: () => import('../views/ai/Eval.vue'), meta: { title: '评测集' } },
+      { path: 'ai/knowledge/qa', name: 'AiKnowledgeQa', component: () => import('../views/ai/KnowledgeQa.vue'), meta: { title: '知识条目' } },
+      { path: 'ai/knowledge/doc', name: 'AiKnowledgeDoc', component: () => import('../views/ai/KnowledgeDoc.vue'), meta: { title: '知识文档' } },
+      { path: 'ai/knowledge/category', name: 'AiKnowledgeCategory', component: () => import('../views/ai/KnowledgeCategory.vue'), meta: { title: '知识分类' } },
+      { path: 'ai/knowledge/lifecycle', name: 'AiKnowledgeLifecycle', component: () => import('../views/ai/Lifecycle.vue'), meta: { title: '知识生命周期' } },
+      { path: 'ai/qa/log', name: 'AiQaLog', component: () => import('../views/ai/QaLog.vue'), meta: { title: '问答审计' } },
+      { path: 'ai/qa/feedback', name: 'AiQaFeedback', component: () => import('../views/ai/QaFeedback.vue'), meta: { title: '反馈处理' } },
+      { path: 'ai/qa/unknown', name: 'AiUnknownQuestion', component: () => import('../views/ai/UnknownQuestion.vue'), meta: { title: '未命中问题' } },
+      { path: 'ai/qa/handoff', name: 'AiHandoff', component: () => import('../views/ai/HandoffList.vue'), meta: { title: '人工工单' } },
+      { path: 'ai/stat', name: 'AiStat', component: () => import('../views/ai/AiStat.vue'), meta: { title: 'AI 数据看板' } },
+      { path: 'ai/course', name: 'AiCourseGovern', component: () => import('../views/ai/AiCourseGovern.vue'), meta: { title: '课程治理' } },
+      { path: 'coach/profile', name: 'CoachProfile', component: () => import('../views/coach/Profile.vue'), meta: { title: '教练档案' } },
+      { path: 'coach/student', name: 'CoachStudent', component: () => import('../views/coach/StudentList.vue'), meta: { title: '学员管理' } },
+      { path: 'coach/plan', name: 'CoachPlan', component: () => import('../views/coach/PlanList.vue'), meta: { title: '计划管理' } },
+      { path: 'coach/supervise', name: 'CoachSupervise', component: () => import('../views/coach/Supervise.vue'), meta: { title: '训练监督' } },
+      { path: 'coach/chat', name: 'CoachChat', component: () => import('../views/coach/Chat.vue'), meta: { title: '沟通反馈' } },
+      { path: 'coach/manage', name: 'CoachManage', component: () => import('../views/coach/Manage.vue'), meta: { title: '教练管理' } },
+      { path: 'coach/assign', name: 'CoachAssign', component: () => import('../views/coach/Assign.vue'), meta: { title: '学员分配' } }
     ]
   }
 ]
@@ -36,11 +56,34 @@ const router = createRouter({
 
 router.beforeEach((to, from, next) => {
   const token = localStorage.getItem('admin_token')
-  if (to.path !== '/login' && !token) {
-    next('/login')
-  } else {
+  if (to.path === '/login') {
     next()
+    return
   }
+  if (!token) {
+    next('/login')
+    return
+  }
+
+  // 角色隔离：教练只进工作台；系统管理只对超管开放
+  const role = localStorage.getItem('admin_role') || ''
+  const isCoach = role === 'COACH'
+  const coachArea = to.path.startsWith('/coach')
+  const systemArea = to.path.startsWith('/system')
+
+  if (isCoach && !coachArea) {
+    next('/coach/student')
+    return
+  }
+  if (!isCoach && role && coachArea) {
+    next('/dashboard')
+    return
+  }
+  if (systemArea && role && role !== 'SUPER_ADMIN') {
+    next('/dashboard')
+    return
+  }
+  next()
 })
 
 export default router
