@@ -112,3 +112,8 @@ fitness-backend/backup/
 /ctk.txt
 /l.json
 /tk.txt
+
+# UI 回归测试产物
+_ui_shots/
+_ui_test.mjs
+fitness-admin/dist-verify/
