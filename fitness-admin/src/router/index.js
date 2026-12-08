@@ -44,7 +44,10 @@ const routes = [
       { path: 'coach/supervise', name: 'CoachSupervise', component: () => import('../views/coach/Supervise.vue'), meta: { title: '训练监督' } },
       { path: 'coach/chat', name: 'CoachChat', component: () => import('../views/coach/Chat.vue'), meta: { title: '沟通反馈' } },
       { path: 'coach/manage', name: 'CoachManage', component: () => import('../views/coach/Manage.vue'), meta: { title: '教练管理' } },
-      { path: 'coach/assign', name: 'CoachAssign', component: () => import('../views/coach/Assign.vue'), meta: { title: '学员分配' } }
+      { path: 'coach/assign', name: 'CoachAssign', component: () => import('../views/coach/Assign.vue'), meta: { title: '学员分配' } },
+      { path: 'coach/performance', name: 'CoachPerformance', component: () => import('../views/coach/Performance.vue'), meta: { title: '教练绩效' } },
+      { path: 'coach/workbench', name: 'CoachWorkbench', component: () => import('../views/coach/Workbench.vue'), meta: { title: '教练工作台' } },
+      { path: 'coach/schedule', name: 'CoachSchedule', component: () => import('../views/coach/Schedule.vue'), meta: { title: '我的排期' } }
     ]
   }
 ]
@@ -70,12 +73,14 @@ router.beforeEach((to, from, next) => {
   const isCoach = role === 'COACH'
   const coachArea = to.path.startsWith('/coach')
   const systemArea = to.path.startsWith('/system')
+  // 以下路径虽在 /coach 下，但属超管页面
+  const ADMIN_COACH_PATHS = ['/coach/profile', '/coach/assign', '/coach/manage', '/coach/performance']
 
-  if (isCoach && !coachArea) {
-    next('/coach/student')
+  if (isCoach && (!coachArea || ADMIN_COACH_PATHS.includes(to.path))) {
+    next('/coach/workbench')
     return
   }
-  if (!isCoach && role && coachArea) {
+  if (!isCoach && role && coachArea && !ADMIN_COACH_PATHS.includes(to.path)) {
     next('/dashboard')
     return
   }

@@ -115,13 +115,16 @@ const menuGroups = [
       { label: '教练管理', code: 'coach:manage', path: '/coach/manage', icon: '🏅' },
       { label: '教练档案', code: 'coach:profile', path: '/coach/profile', icon: '📇' },
       { label: '学员分配', code: 'coach:assign:exec', path: '/coach/assign', icon: '🧭' },
+      { label: '教练绩效', code: 'coach:perf:view', path: '/coach/performance', icon: '📊' },
     ]
   },
   {
     title: '教练工作台',
     coachOnly: true,
     items: [
+      { label: '工作台', path: '/coach/workbench', icon: '🏠' },
       { label: '学员管理', code: 'coach:student', path: '/coach/student', icon: '👥' },
+      { label: '我的排期', path: '/coach/schedule', icon: '🗓️' },
       { label: '计划管理', code: 'coach:plan', path: '/coach/plan', icon: '📋' },
       { label: '训练监督', code: 'coach:supervise', path: '/coach/supervise', icon: '📈' },
       { label: '沟通反馈', code: 'coach:chat', path: '/coach/chat', icon: '💬' }
@@ -134,7 +137,8 @@ const visibleMenus = computed(() => {
     .filter(g => !g.coachOnly || isCoach.value)
     .map(g => ({
       ...g,
-      items: g.items.filter(m => store.hasAll || store.permissions.includes(m.code))
+      // 无 code 的菜单（教练工作台组）不做权限过滤，由 coachOnly 分组控制可见性
+      items: g.items.filter(m => !m.code || store.hasAll || store.permissions.includes(m.code))
     }))
     .filter(g => g.items.length > 0)
 })
