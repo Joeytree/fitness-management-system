@@ -149,7 +149,7 @@ const VIEWS = {
     cardTitle: '登录管理后台', env: 'ADMIN CONSOLE', btn: '登 录',
     demoUser: 'admin', demoPass: 'admin123',
     scope: '可访问 <b>全部模块</b> · 角色 <b>SUPER_ADMIN</b>',
-    target: '/dashboard'
+    target: '/workbench'
   },
   coach: {
     icon: 'whistle', name: '教练', hint: '学员 · 计划 · 监督 · 沟通', tint: '#F2A85C',
@@ -164,7 +164,7 @@ const VIEWS = {
     cardTitle: '登录教练工作台', env: 'COACH CONSOLE', btn: '登 录',
     demoUser: 'coach', demoPass: 'coach123',
     scope: '可访问 <b>4 个模块</b> · 角色 <b>COACH</b>',
-    target: '/coach/student'
+    target: '/coach/workbench'
   },
   editor: {
     icon: 'pen', name: '内容编辑', hint: '课程 · 动作 · 食物 · 资讯', tint: '#C7B69C',

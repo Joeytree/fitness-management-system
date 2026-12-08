@@ -9,9 +9,10 @@ const routes = [
   {
     path: '/',
     component: () => import('../layout/Layout.vue'),
-    redirect: '/dashboard',
+    redirect: () => (localStorage.getItem('admin_role') === 'COACH' ? '/coach/workbench' : '/workbench'),
     children: [
-      { path: 'dashboard', name: 'Dashboard', component: () => import('../views/Dashboard.vue'), meta: { title: '数据仪表盘' } },
+      { path: 'workbench', name: 'Workbench', component: () => import('../views/workbench/Index.vue'), meta: { title: '工作台' } },
+      { path: 'dashboard', name: 'Dashboard', component: () => import('../views/Dashboard.vue'), meta: { title: '数据分析' } },
       { path: 'user', name: 'UserList', component: () => import('../views/user/UserList.vue'), meta: { title: '用户管理' } },
       { path: 'course', name: 'CourseList', component: () => import('../views/course/CourseList.vue'), meta: { title: '课程管理' } },
       { path: 'course/edit', name: 'CourseEdit', component: () => import('../views/course/CourseEdit.vue'), meta: { title: '课程编辑' } },
