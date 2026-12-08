@@ -4,6 +4,7 @@
     <view class="tabs">
       <view v-for="t in tabs" :key="t.key" class="tab" :class="{ active: tab === t.key }" @click="switchTab(t.key)">
         {{ t.label }}
+        <text v-if="t.key === 'msg' && unread > 0" class="tab-dot">{{ unread > 99 ? '99+' : unread }}</text>
       </view>
     </view>
 
@@ -11,11 +12,17 @@
     <view v-if="tab === 'msg'" class="panel">
       <scroll-view scroll-y class="msg-list" :scroll-into-view="'m' + lastMsgId">
         <view v-if="!messages.length" class="empty-mini">暂无消息</view>
-        <view v-for="m in messages" :key="m.id" :id="'m' + m.id" class="msg-row" :class="m.senderType === 1 ? 'coach' : 'me'">
-          <view class="bubble">
-            <text class="bubble-text">{{ m.content }}</text>
-            <image v-if="m.image" :src="fullUrl(m.image)" class="bubble-img" mode="widthFix" />
-            <text class="bubble-time">{{ m.createTime }}</text>
+        <view v-for="m in messages" :key="m.id" :id="'m' + m.id">
+          <view v-if="m.msgType && m.msgType > 1" class="sys-row">
+            <text class="sys-text">{{ m.content }}</text>
+            <text class="sys-time">{{ m.createTime }}</text>
+          </view>
+          <view v-else class="msg-row" :class="m.senderType === 1 ? 'coach' : 'me'">
+            <view class="bubble">
+              <text class="bubble-text">{{ m.content }}</text>
+              <image v-if="m.image" :src="fullUrl(m.image)" class="bubble-img" mode="widthFix" />
+              <text class="bubble-time">{{ m.createTime }}</text>
+            </view>
           </view>
         </view>
       </scroll-view>
@@ -85,7 +92,7 @@
 </template>
 
 <script>
-import { get, post } from '../../utils/request'
+import { get, post, put } from '../../utils/request'
 import { fullUrl } from '../../utils/config'
 import { uploadFile, chooseAndUploadImage } from '../../utils/upload'
 
@@ -99,6 +106,7 @@ export default {
         { key: 'posture', label: '动作点评' }
       ],
       messages: [],
+      unread: 0,
       msgText: '',
       diffs: [
         { v: 1, label: '偏简单' },
@@ -120,6 +128,7 @@ export default {
     }
   },
   onShow() {
+    this.loadUnread()
     this.loadMessages()
     this.loadFeedback()
     this.loadPostures()
@@ -133,11 +142,15 @@ export default {
       if (k === 'posture') this.loadPostures()
     },
     diffText(v) { return { 1: '偏简单', 2: '适中', 3: '偏难' }[v] || '—' },
+    async loadUnread() {
+      try { const r = await get('/coach/mine/unread'); this.unread = r.messages || 0 } catch (e) {}
+    },
     async loadMessages() {
       try {
         this.messages = await get('/coach/mine/message')
         // 进入消息页即视为已读，清除未读红点
         await put('/coach/mine/messages/read')
+        this.unread = 0
       } catch (e) {}
     },
     async sendMsg() {
@@ -223,6 +236,11 @@ export default {
 .bubble-text { font-size: 28rpx; color: #1f2937; word-break: break-all; }
 .bubble-img { width: 320rpx; margin-top: 12rpx; border-radius: 12rpx; }
 .bubble-time { display: block; font-size: 20rpx; color: #c0c4cc; margin-top: 8rpx; }
+.sys-row { display: flex; flex-direction: column; align-items: center; margin: 20rpx 0 28rpx; }
+.sys-text { max-width: 86%; background: #eef6f1; color: #4b6b5c; font-size: 24rpx; line-height: 1.6; padding: 14rpx 24rpx; border-radius: 12rpx; text-align: center; }
+.sys-time { font-size: 20rpx; color: #b9c4be; margin-top: 6rpx; }
+.tab { position: relative; }
+.tab-dot { position: absolute; top: 12rpx; right: 26%; min-width: 30rpx; height: 30rpx; line-height: 30rpx; padding: 0 6rpx; background: #ef4444; color: #fff; font-size: 20rpx; border-radius: 999rpx; text-align: center; }
 .msg-input { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 16rpx; padding: 16rpx 24rpx calc(16rpx + env(safe-area-inset-bottom)); background: #fff; border-top: 1rpx solid #f0f0f0; }
 .input { flex: 1; background: #f3f4f6; border-radius: 999rpx; padding: 16rpx 28rpx; font-size: 28rpx; }
 .send-btn { background: #10b981; color: #fff; font-size: 28rpx; border-radius: 999rpx; padding: 0 40rpx; height: 72rpx; line-height: 72rpx; margin: 0; }

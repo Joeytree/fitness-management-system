@@ -106,3 +106,9 @@ _login_shot.png
 home-page-result.png
 _tmp_*/
 fitness-backend/backup/
+
+# 调试期临时凭据文件
+/cl.json
+/ctk.txt
+/l.json
+/tk.txt
