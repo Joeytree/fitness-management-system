@@ -8,15 +8,20 @@ import com.fitness.dto.CoachInviteRequest;
 import com.fitness.dto.CoachMessageSendRequest;
 import com.fitness.dto.CoachPlanAssignRequest;
 import com.fitness.dto.CoachPlanRequest;
+import com.fitness.dto.CoachRemindRequest;
 import com.fitness.dto.CoachReplyRequest;
+import com.fitness.dto.CoachScheduleRequest;
 import com.fitness.entity.CoachFeedback;
 import com.fitness.entity.CoachMessage;
 import com.fitness.entity.CoachPosture;
+import com.fitness.entity.CoachSchedule;
 import com.fitness.entity.TrainingPlan;
 import com.fitness.entity.TrainingRecord;
 import com.fitness.security.RequireCoach;
 import com.fitness.security.UserContext;
+import com.fitness.service.CoachScheduleService;
 import com.fitness.service.CoachService;
+import com.fitness.service.CoachWorkService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -42,6 +47,8 @@ import java.util.Map;
 public class CoachController {
 
     private final CoachService coachService;
+    private final CoachWorkService coachWorkService;
+    private final CoachScheduleService scheduleService;
 
     // ---- 学员管理 ----
 
@@ -200,6 +207,78 @@ public class CoachController {
     @PostMapping("/posture/{id}/reply")
     public Result<Void> replyPosture(@PathVariable Long id, @RequestBody CoachReplyRequest req) {
         coachService.replyPosture(UserContext.getUserId(), id, req.getReply(), req.getReplyImage());
+        return Result.ok();
+    }
+
+    // ---------------- 工作台 / 风险预警（P1-1、P1-2） ----------------
+
+    @GetMapping("/dashboard")
+    public Result<Map<String, Object>> dashboard() {
+        return Result.ok(coachWorkService.dashboard(UserContext.getUserId()));
+    }
+
+    @GetMapping("/student/risk")
+    public Result<List<Map<String, Object>>> riskStudents() {
+        return Result.ok(coachWorkService.riskStudents(UserContext.getUserId()));
+    }
+
+    @PostMapping("/student/remind")
+    public Result<Map<String, Object>> remind(@RequestBody CoachRemindRequest req) {
+        return Result.ok(coachWorkService.remind(UserContext.getUserId(), req));
+    }
+
+    // ---------------- 排期与预约（P1-3） ----------------
+
+    @GetMapping("/schedule")
+    public Result<List<CoachSchedule>> mySchedules(@RequestParam(required = false) String from,
+                                                   @RequestParam(required = false) String to) {
+        return Result.ok(scheduleService.mySchedules(UserContext.getUserId(), from, to));
+    }
+
+    @PostMapping("/schedule")
+    public Result<CoachSchedule> createSchedule(@RequestBody CoachScheduleRequest req) {
+        return Result.ok(scheduleService.create(UserContext.getUserId(), req));
+    }
+
+    @PutMapping("/schedule/{id}")
+    public Result<Void> updateSchedule(@PathVariable Long id, @RequestBody CoachScheduleRequest req) {
+        scheduleService.update(UserContext.getUserId(), id, req);
+        return Result.ok();
+    }
+
+    @DeleteMapping("/schedule/{id}")
+    public Result<Void> deleteSchedule(@PathVariable Long id) {
+        scheduleService.delete(UserContext.getUserId(), id);
+        return Result.ok();
+    }
+
+    @GetMapping("/booking")
+    public Result<List<Map<String, Object>>> bookings(@RequestParam(required = false) Integer status) {
+        return Result.ok(scheduleService.bookings(UserContext.getUserId(), status));
+    }
+
+    @PutMapping("/booking/{id}/confirm")
+    public Result<Void> confirmBooking(@PathVariable Long id) {
+        scheduleService.confirm(UserContext.getUserId(), id);
+        return Result.ok();
+    }
+
+    @PutMapping("/booking/{id}/cancel")
+    public Result<Void> cancelBooking(@PathVariable Long id,
+                                      @RequestParam(required = false) String reason) {
+        scheduleService.cancel(UserContext.getUserId(), id, reason);
+        return Result.ok();
+    }
+
+    @PutMapping("/booking/{id}/complete")
+    public Result<Void> completeBooking(@PathVariable Long id) {
+        scheduleService.complete(UserContext.getUserId(), id);
+        return Result.ok();
+    }
+
+    @PutMapping("/booking/{id}/noshow")
+    public Result<Void> noShowBooking(@PathVariable Long id) {
+        scheduleService.noShow(UserContext.getUserId(), id);
         return Result.ok();
     }
 }

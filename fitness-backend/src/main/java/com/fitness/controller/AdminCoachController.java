@@ -95,8 +95,22 @@ public class AdminCoachController {
         return Result.ok(Map.of("affected", adminCoachService.transfer(coachId, ids, UserContext.getUserId())));
     }
 
+    // ---------------- 绩效看板（P1-4） ----------------
+    @GetMapping("/perf")
+    @RequirePermission("coach:perf:view")
+    public Result<java.util.List<Map<String, Object>>> perf(@RequestParam(required = false) Integer days,
+                                                            @RequestParam(required = false) Long coachId) {
+        return Result.ok(adminCoachService.perf(days == null ? 30 : days, coachId));
+    }
+
+    @GetMapping("/perf/{coachId}")
+    @RequirePermission("coach:perf:view")
+    public Result<Map<String, Object>> perfDetail(@PathVariable Long coachId,
+                                                  @RequestParam(required = false) Integer days) {
+        return Result.ok(adminCoachService.perfDetail(coachId, days == null ? 30 : days));
+    }
+
     private Long toLong(Object v) {
         if (v == null) return null;
-        try { return Long.valueOf(String.valueOf(v)); } catch (Exception e) { return null; }
-    }
+        try { return Long.valueOf(String.valueOf(v)); } catch (Exception e) { return null; }    }
 }

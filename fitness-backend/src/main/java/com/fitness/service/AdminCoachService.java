@@ -250,6 +250,48 @@ public class AdminCoachService {
         return p;
     }
 
+    // ------------------------------------------------------------------
+    // 绩效看板（P1-4）：客观指标，不做排名与考核等级
+    // ------------------------------------------------------------------
+
+    public List<Map<String, Object>> perf(int days, Long coachId) {
+        int d = days <= 0 ? 30 : Math.min(days, 365);
+        List<Map<String, Object>> rows = adminCoachMapper.perfList(d, coachId);
+        rows.forEach(r -> decoratePerf(r, d));
+        return rows;
+    }
+
+    public Map<String, Object> perfDetail(Long coachId, int days) {
+        int d = days <= 0 ? 30 : Math.min(days, 365);
+        List<Map<String, Object>> rows = adminCoachMapper.perfList(d, coachId);
+        if (rows.isEmpty()) throw new BusinessException(ResultCode.NOT_FOUND, "教练不存在");
+        Map<String, Object> data = rows.get(0);
+        decoratePerf(data, d);
+        data.put("trend", adminCoachMapper.perfTrend(coachId, d));
+        data.put("days", d);
+        return data;
+    }
+
+    /** 派生指标：活跃率、履约率、样本标注；分母为 0 时保持 null，前端显示「—」 */
+    private void decoratePerf(Map<String, Object> r, int days) {
+        long students = num(r.get("studentCount"));
+        long active = num(r.get("activeCount"));
+        long done = num(r.get("bookingDone"));
+        long noShow = num(r.get("bookingNoShow"));
+        long missing = num(r.get("bookingMissing"));
+
+        r.put("activeRate", students > 0 ? Math.round(active * 1000.0 / students) / 10.0 : null);
+        long bookingBase = done + noShow + missing;
+        r.put("fulfillRate", bookingBase > 0 ? Math.round(done * 1000.0 / bookingBase) / 10.0 : null);
+        r.put("bookingBase", bookingBase);
+        r.put("sampleEnough", students >= 5);
+        r.put("days", days);
+    }
+
+    private long num(Object v) {
+        return v instanceof Number n ? n.longValue() : 0L;
+    }
+
     private String nicknameOf(Long adminId) {
         Admin a = adminMapper.selectById(adminId);
         return a == null ? "教练" : (a.getNickname() != null ? a.getNickname() : a.getUsername());
