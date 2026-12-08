@@ -110,9 +110,9 @@ public class AdminService {
         data.put("roleCode", actualCode);
         data.put("roleGroup", group);
         data.put("target", switch (group) {
-            case "coach" -> "/coach/student";
-            case "editor" -> "/course";
-            default -> "/dashboard";
+            case "coach" -> "/coach/workbench";
+            case "editor" -> "/workbench";
+            default -> "/workbench";
         });
         return data;
     }
